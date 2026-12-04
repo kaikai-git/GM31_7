@@ -1,60 +1,44 @@
 #include "player.h"
 #include "field.h"
-#include "wall.h"
-#include "capsulehumanoid.h"
+#include "fieldobstacle.h"
 #include <algorithm>
 #include <cmath>
 #include "../Application.h"
 #include "../system/Inputmanager.h"
-#include "../system/collision.h"
 #include "../system/imgui/imgui.h"
 
-namespace {
-using namespace GM31::GE::Collision;
-
-BoundingBoxOBB WallBounds(const wall& object) {
-    BoundingBoxOBB box;
-    SRT transform = object.getSRT();
-    box.lengthx = object.getwidth();
-    box.lengthy = object.getheight();
-    box.lengthz = object.getthick();
-    box.worldcenter = transform.pos;
-    transform.scale = Vector3(1, 1, 1);
-    const Matrix4x4 matrix = transform.GetMatrix();
-    box.axisX = matrix.Right();
-    box.axisY = matrix.Up();
-    box.axisZ = matrix.Forward();
-    return box;
-}
-
-bool HitsWallAt(const Vector3& feet, const wall& object) {
-    // For walls rotated about Y, this point minimizes the capsule/box distance.
-    BoundingSphere sphere;
-    sphere.radius = player::COLLISION_RADIUS;
-    sphere.center = feet;
-    sphere.center.y = std::clamp(object.getSRT().pos.y,
-        feet.y + sphere.radius, feet.y + player::MODEL_HEIGHT - sphere.radius);
-    return CollisionSphereOBB(sphere, WallBounds(object));
-}
-}
-
 void player::init() {
+    Spawn({});
+    reloadMotions();
+    ReloadModel();
+}
+
+void player::Spawn(const Vector3& feet) {
     m_srt = {};
+    m_srt.pos = feet;
     m_srt.rot.y = PI;
     m_targetYaw = PI;
     m_velocity = {};
-    m_motion.Reset(0);
-    reloadMotions();
+    m_speed = 0;
+    m_support = m_contact = nullptr;
+    m_motion.Reset(feet.y);
+    updateAttachments();
+}
+
+void player::ReloadModel() {
+    m_model.Reload();
+    updateAttachments();
+}
+
+void player::updateAttachments() {
+    m_attachments = m_model.UpdatePose(m_motion, m_srt.GetMatrix());
+    m_hitboxes = m_attachments.Hitboxes();
 }
 
 void player::reloadMotions() {
     std::string error;
     m_motionsLoaded = m_motion.LoadClips("assets/motion/keyframes", error);
     m_motionStatus = m_motionsLoaded ? "Loaded 4 .gmotion files" : "Using previous/default clips: " + error;
-}
-
-bool player::overlapsWall(const wall& object) const {
-    return HitsWallAt(m_srt.pos, object);
 }
 
 void player::update(uint64_t delta) {
@@ -90,6 +74,11 @@ void player::update(uint64_t delta) {
             else m_motionStatus = "Finish the current jump/attack before reloading.";
         }
     }
+    advanceMovement(seconds, *terrain, direction, commands);
+}
+
+void player::advanceMovement(float seconds, const field& terrain, Vector3 direction,
+    const Motion::CharacterCommands& commands) {
     if (direction.LengthSquared() > 0.0001f) {
         direction.Normalize();
         m_targetYaw = std::atan2(-direction.x, -direction.z);
@@ -102,42 +91,52 @@ void player::update(uint64_t delta) {
 
     const Vector3 previous = m_srt.pos;
     Vector3 next = previous + m_velocity * seconds;
-    const float limitX = std::max(terrain->GetSizeX() * 0.5f - COLLISION_RADIUS, 0.0f);
-    const float limitZ = std::max(terrain->GetSizeZ() * 0.5f - COLLISION_RADIUS, 0.0f);
+    const float limitX = std::max(terrain.GetSizeX() * 0.5f - COLLISION_RADIUS, 0.0f);
+    const float limitZ = std::max(terrain.GetSizeZ() * 0.5f - COLLISION_RADIUS, 0.0f);
     next.x = std::clamp(next.x, -limitX, limitX);
     next.z = std::clamp(next.z, -limitZ, limitZ);
-    const auto walls = m_ownerscene->GetGameObjects<wall>();
-    m_ishitwall = false;
-    bool unresolved = false;
-    for (int iteration = 0; iteration < MAX_WALL_RESOLVE; ++iteration) {
-        unresolved = false;
-        for (const wall* object : walls) {
-            const auto plane = object->getEquation().GetPlaneInfo().plane;
-            const float clearance = COLLISION_RADIUS + object->getthick() * 0.5f;
-            if (std::fabs(GM31::GE::Collision::calcPlaneDistance(plane, next)) >= clearance) continue;
-            if (!HitsWallAt(next, *object)) continue;
-            const Vector3 correction = GM31::GE::Collision::calcPenetrationVector(plane, previous, next, clearance);
-            if (correction.LengthSquared() <= WALL_EPSILON) continue;
+    const auto obstacles = m_ownerscene->GetGameObjects<FieldObstacle>();
+    m_contact = nullptr;
+    for (auto* obstacle : obstacles) obstacle->Highlight(false);
+    bool corrected = false;
+    for (int iteration = 0; iteration < 6; ++iteration) {
+        corrected = false;
+        for (auto* obstacle : obstacles) {
+            const Vector3 correction = obstacle->SideCorrection(next, COLLISION_RADIUS, MODEL_HEIGHT);
+            if (correction.LengthSquared() == 0) continue;
             next += correction;
-            m_ishitwall = unresolved = true;
+            obstacle->Highlight(true);
+            m_contact = obstacle;
+            corrected = true;
         }
-        if (!unresolved) break;
+        if (!corrected) break;
     }
-    if (unresolved || std::fabs(next.x) > limitX || std::fabs(next.z) > limitZ) {
-        next.x = previous.x;
-        next.z = previous.z;
+    if (corrected || std::fabs(next.x) > limitX || std::fabs(next.z) > limitZ) next = previous;
+
+    float floor = terrain.GetHeight2(next);
+    const FieldObstacle* support = nullptr;
+    for (const auto* obstacle : obstacles) {
+        const float top = obstacle->Top();
+        if (top > floor && top <= previous.y + 0.01f && obstacle->Supports(next)) {
+            floor = top;
+            support = obstacle;
+        }
     }
     const Vector3 traveled = next - previous;
-    m_speed = std::sqrt(traveled.x * traveled.x + traveled.z * traveled.z) / seconds;
+    m_speed = traveled.Length() / seconds;
     m_velocity = Vector3(traveled.x / seconds, 0, traveled.z / seconds);
     m_srt.pos.x = next.x;
     m_srt.pos.z = next.z;
-    m_motion.Update(seconds, terrain->GetHeight2(m_srt.pos), m_speed, commands);
+    const bool followTerrain = !m_support && !support;
+    m_motion.Update(seconds, floor, m_speed, commands, followTerrain);
     m_srt.pos.y = m_motion.Height();
+    m_support = m_motion.Grounded() ? support : nullptr;
+    updateAttachments();
 }
 
 void player::draw(uint64_t /*delta*/) {
-    CapsuleHumanoid::Draw(m_motion.GetPose(), -1, false, true, m_srt.GetMatrix());
+    m_model.Draw(m_motion, m_srt.GetMatrix());
+    m_attachments.DrawSword();
 }
 
 void player::dispose() {}

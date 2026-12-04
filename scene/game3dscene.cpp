@@ -1,6 +1,6 @@
 #include "../gameobject/field.h"
 #include "../gameobject/player.h"
-#include "../gameobject/wall.h"
+#include "../gameobject/fieldobstacle.h"
 #include "Game3DScene.h"
 #include <array>
 #include <cstdint>
@@ -15,43 +15,52 @@
 #include "../system/DebugUI.h"
 #include "../system/DirectWrite.h"
 #include "../system/renderer.h"
-#include "../system/RandomEngine.h"
 
 namespace {
 
-	void OBBDraw(GM31::GE::Collision::BoundingBoxOBB obb,Color col)
-	{
-		// 中心軸を正規化しておく（軸に長さが混ざっていても正しく描画するため）
-		Vector3 axisx = obb.axisX;
-		Vector3 axisy = obb.axisY;
-		Vector3 axisz = obb.axisZ;
+constexpr float TerrainMinHeight = 0.0f;
+constexpr float TerrainHeightRange = 110.0f;
+constexpr float TerrainNoiseScale = 0.35f;
+constexpr float TerrainNoiseOffset = 10.0f;
 
-		axisx.Normalize();
-		axisy.Normalize();
-		axisz.Normalize();
+using Shape = FieldObstacle::Shape;
+struct ObstaclePlacement {
+    Shape shape;
+    Vector3 position;
+    Vector3 size;
+    float yaw = 0;
+};
 
-		Matrix4x4 mtx = Matrix4x4::Identity;
+const ObstaclePlacement Layout[] = {
+    {Shape::Box,      {0, 0, 105},    {72, 26, 74}},
+    {Shape::Cylinder, {112, 0, 0},   {74, 28, 74}},
+    {Shape::Box,      {-132, 0, 156}, {78, 35, 70}, 0.36f},
+    {Shape::Cylinder, {150, 0, 147}, {78, 37, 78}},
+    {Shape::Wall,     {0, 0, 236},   {202, 94, 8}},
+    {Shape::Wall,     {-205, 0, 12}, {125, 74, 8}, PI * 0.5f},
+    {Shape::Wall,     {167, 0, 260}, {130, 24, 8}, -0.4f},
+};
 
-		// 各行に「軸 × 辺の長さ」を入れる（拡大と回転を同時に行う行列になる）
-		mtx._11 = axisx.x * obb.lengthx;
-		mtx._12 = axisx.y * obb.lengthx;
-		mtx._13 = axisx.z * obb.lengthx;
+void PlaceObstacle(FieldObstacle& object, const field& terrain, const ObstaclePlacement& placement,
+    float minimumTerrainHeight) {
+    Vector3 base = placement.position;
+    const float centerHeight = terrain.GetHeight2(base);
+    // Keep the visible top at the same height above the terrain, with the base buried under slopes.
+    base.y = minimumTerrainHeight;
+    Vector3 size = placement.size;
+    size.y += centerHeight - base.y;
+    object.Configure(placement.shape, size, base, placement.yaw);
+}
 
-		mtx._21 = axisy.x * obb.lengthy;
-		mtx._22 = axisy.y * obb.lengthy;
-		mtx._23 = axisy.z * obb.lengthy;
-
-		mtx._31 = axisz.x * obb.lengthz;
-		mtx._32 = axisz.y * obb.lengthz;
-		mtx._33 = axisz.z * obb.lengthz;
-
-		// 平行移動（OBBの中心座標＝ワールド座標）
-		mtx._41 = obb.worldcenter.x;
-		mtx._42 = obb.worldcenter.y;
-		mtx._43 = obb.worldcenter.z;
-
-		BoxDrawerDraw(mtx, col);
-	}
+const char* SurfaceName(const FieldObstacle* obstacle) {
+    if (!obstacle) return "Terrain";
+    switch (obstacle->Kind()) {
+    case Shape::Wall: return "Wall";
+    case Shape::Box: return "Box";
+    case Shape::Cylinder: return "Cylinder";
+    }
+    return "";
+}
 
 	void BSDraw(GM31::GE::Collision::BoundingSphere bs, Color col)
 	{
@@ -249,45 +258,12 @@ void Game3DScene::draw(uint64_t deltatime)
 
     }
 
-	{
-        player* pobj = GetGameObject<player>();
-        if (m_showPlayerBounds) {
-            const Matrix4x4 bounds = Matrix4x4::CreateTranslation(
-                pobj->getSRT().pos + Vector3(0, player::MODEL_HEIGHT * 0.5f, 0));
-            CapsuleDrawerDraw(player::COLLISION_RADIUS,
-                player::MODEL_HEIGHT - 2 * player::COLLISION_RADIUS, Color(1, 0, 0, 0.2f), bounds);
+    if (m_showHitboxes) {
+        if (const auto* character = GetGameObject<player>()) {
+            DrawCharacterHitboxes(character->Hitboxes(), character->animation().CurrentAttack() != Motion::Attack::None);
         }
+    }
 
-		// 壁のOBBを表示
-		GM31::GE::Collision::BoundingBoxOBB obb;
-
-		std::vector<wall*> wallobjs = GetGameObjects<wall>();
-
-		for (auto* wallobj : wallobjs) {
-			SRT wallsrt = wallobj->getSRT();
-
-			obb.lengthx = wallobj->getwidth();
-			obb.lengthy = wallobj->getheight();
-			obb.lengthz = wallobj->getthick();
-
-			obb.worldcenter = wallsrt.pos;
-			wallsrt.scale = Vector3(1, 1, 1);
-			Matrix4x4 mtx = wallsrt.GetMatrix();
-			obb.axisX = mtx.Right();
-			obb.axisY = mtx.Up();
-			obb.axisZ = mtx.Forward();
-
-			{
-				bool sts = pobj->overlapsWall(*wallobj);
-				if (sts) {
-					OBBDraw(obb,Color(1,0,0,0.3f));
-				}
-				else {
-					OBBDraw(obb, Color(1, 1, 1, 0.3f));
-				}
-			}
-		}
-	}
 }
 
 /*
@@ -295,7 +271,7 @@ void Game3DScene::draw(uint64_t deltatime)
  */
 void Game3DScene::init()
 {
-    SetWindowTextW(Application::GetWindow(), L"GM31 No.7 - Character Gameplay (Video 2)");
+    SetWindowTextW(Application::GetWindow(), L"GM31 No.8 - Open Field");
     m_camera = std::make_unique<FreeCamera>(Vector3(0, 140, -240),
         Vector3(0, player::MODEL_HEIGHT * 0.5f, 0), Vector3(0, 1, 0));
     m_segments[0] = std::make_unique<Segment>(Vector3(0, 0, 0), Vector3(100, 0, 0));
@@ -303,40 +279,13 @@ void Game3DScene::init()
     m_segments[2] = std::make_unique<Segment>(Vector3(0, 0, 0), Vector3(0, 0, 100));
 
     field* terrain = addGameObject<field>(0);
-    terrain->makeundulationwithperlin(0, 30, 0.35f, 10, 10);
+    terrain->makeundulationwithperlin(TerrainMinHeight, TerrainMinHeight + TerrainHeightRange,
+        TerrainNoiseScale, TerrainNoiseOffset, TerrainNoiseOffset);
     player* character = addGameObject<player>(0);
-    character->setPosition(Vector3(0, terrain->GetHeight2(Vector3(0, 0, 0)), 0));
+    character->Spawn(Vector3(0, terrain->GetHeight2(Vector3::Zero), 0));
 
-    RandomEngine random;
-    for (uint32_t i = 0; i < WALLNUM; ++i) {
-        wall* object = addGameObject<wall>(0);
-        Vector3 position{};
-        float height = 100;
-        float width = 260;
-        float angle = 0;
-        if (i == 0) {
-            position = Vector3(0, 0, 180);
-        } else if (i == 1) {
-            // A low fence to demonstrate jumping over an obstacle.
-            position = Vector3(150, 0, 0);
-            height = 24;
-            width = 180;
-            angle = PI * 0.5f;
-        } else {
-            for (int attempt = 0; attempt < 32; ++attempt) {
-                position = Vector3(random.uniformRealfloat(-400, 400), 0, random.uniformRealfloat(-400, 400));
-                if (position.LengthSquared() >= 250 * 250) break;
-                position = Vector3(350, 0, 350);
-            }
-            angle = random.uniformRealfloat(-PI, PI);
-        }
-        position.y = terrain->GetHeight2(position) + height * 0.5f;
-        object->setheight(height);
-        object->setwidth(width);
-        object->setthick(3);
-        object->setPosition(position);
-        object->setRotationY(angle);
-        object->calcEqation();
+    for (const auto& placement : Layout) {
+        PlaceObstacle(*addGameObject<FieldObstacle>(0), *terrain, placement, TerrainMinHeight);
     }
     CapsuleDrawerInit();
     BoxDrawerInit();
@@ -344,10 +293,10 @@ void Game3DScene::init()
     ConeDrawerInit(true);
     LineDrawerInit();
     PlaneDrawerInit();
+    InitCharacterHitboxDrawer();
     DebugUI::RedistDebugFunction([this]() {
         DebugCharacter();
         DebugFreeCamera();
-        DebugWall();
         DebugFieldUnduration();
     });
 }
@@ -360,33 +309,6 @@ void Game3DScene::dispose()
 }
 
 
-// 壁のデバッグUI
-void Game3DScene::DebugWall() {
-    ImGui::SetNextWindowPos(ImVec2(950, 250), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(310, 0), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowCollapsed(true, ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin("debug Walls")) { ImGui::End(); return; }
-    ImGui::Checkbox("Show player capsule", &m_showPlayerBounds);
-    wall* object = GetGameObject<wall>();
-    if (object) {
-        float height = object->getheight();
-        float width = object->getwidth();
-        SRT transform = object->getSRT();
-        bool changed = ImGui::SliderFloat("height", &height, 10, 300);
-        changed |= ImGui::SliderFloat("width", &width, 10, 500);
-        changed |= ImGui::SliderFloat("rotation Y", &transform.rot.y, -PI, PI);
-        changed |= ImGui::DragFloat3("position", &transform.pos.x, 1, -500, 500);
-        if (changed) {
-            object->setheight(height);
-            object->setwidth(width);
-            object->setSRT(transform);
-            object->calcEqation();
-        }
-    }
-    ImGui::End();
-}
-
-// フリーカメラのデバッグUI
 void Game3DScene::DebugFreeCamera() {
     ImGui::SetNextWindowPos(ImVec2(950, 12), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(310, 0), ImGuiCond_FirstUseEver);
@@ -563,15 +485,15 @@ void Game3DScene::DebugFieldUnduration() {
     ImGui::SetNextWindowCollapsed(true, ImGuiCond_FirstUseEver);
     ImGui::Begin("debug Field Remake with unduration");
 
-	static float minheight = 0.0f;
-	static float maxheight = 100.0f;
+	static float minheight = TerrainMinHeight;
+	static float heightRange = TerrainHeightRange;
 
 	ImGui::SliderFloat("low height", &minheight, 0.0f, 10.0f);
-	ImGui::SliderFloat("max hight", &maxheight, 0.0f, 100.0f);
+	ImGui::SliderFloat("Height range", &heightRange, 0.0f, 160.0f);
 
-	static float perlinscale = 0.5f;     // ノイズの細かさ（お好みで 0.02～0.2 くらい）
-	static float perlinoffsetX = 10.0f;   // シード代わりのオフセット（任意）
-	static float perlinoffsetZ = 10.0f;
+	static float perlinscale = TerrainNoiseScale;     // ノイズの細かさ（お好みで 0.02～0.2 くらい）
+	static float perlinoffsetX = TerrainNoiseOffset;   // シード代わりのオフセット（任意）
+	static float perlinoffsetZ = TerrainNoiseOffset;
 
 	ImGui::SliderFloat("perlin scale", &perlinscale, 0.0f, 5.0f);
 	ImGui::SliderFloat("perlin offset x", &perlinoffsetX, 10.0f, 800.0f);
@@ -581,8 +503,11 @@ void Game3DScene::DebugFieldUnduration() {
 	if (ImGui::Button("remake field with perlin")) {
 
 		field* fieldobj = GetGameObject<field>();
-		fieldobj->makeundulationwithperlin(minheight, minheight + maxheight,
+		fieldobj->makeundulationwithperlin(minheight, minheight + heightRange,
 			perlinscale, perlinoffsetX, perlinoffsetZ);
+        const auto obstacles = GetGameObjects<FieldObstacle>();
+        for (std::size_t i = 0; i < obstacles.size(); ++i) PlaceObstacle(*obstacles[i], *fieldobj, Layout[i], minheight);
+        GetGameObject<player>()->Spawn(Vector3(0, fieldobj->GetHeight2(Vector3::Zero), 0));
 	}
 
 	ImGui::End();
@@ -593,8 +518,7 @@ void Game3DScene::UpdateFollowCamera() {
     field* terrain = GetGameObject<field>();
     if (!character || !terrain) return;
     Vector3 target = character->getSRT().pos;
-    // Follow ground height, so the character's jump remains visible on screen.
-    target.y = terrain->GetHeight2(target) + player::MODEL_HEIGHT * 0.5f;
+    target.y = (target.y + terrain->GetHeight2(target)) * 0.5f + player::MODEL_HEIGHT * 0.5f;
     CPolor3D offset(m_cameraRadius, m_cameraElevation, m_cameraAzimuth);
     m_camera->SetLookat(target);
     m_camera->SetPosition(target + offset.ToCartesian());
@@ -608,18 +532,28 @@ void Game3DScene::DebugCharacter() {
     ImGui::TextUnformatted("W A S D : Walk     Space : Jump");
     ImGui::TextUnformatted("J : Horizontal slash   K : Vertical slash");
     ImGui::TextUnformatted("R : Reload saved .gmotion files");
-    if (const player* character = GetGameObject<player>()) {
+    if (player* character = GetGameObject<player>()) {
         const auto& motion = character->animation();
         const char* attack = motion.CurrentAttack() == Motion::Attack::Horizontal ? "Horizontal"
             : (motion.CurrentAttack() == Motion::Attack::Vertical ? "Vertical" : "None");
         ImGui::Text("Motion: %s   Attack: %s", motion.LocomotionName(), attack);
         const Vector3 position = character->getSRT().pos;
         ImGui::Text("Position: %.1f, %.1f, %.1f", position.x, position.y, position.z);
-        ImGui::Text("Speed: %.1f   Grounded: %s   Wall: %s", character->getSpeed(),
-            motion.Grounded() ? "Yes" : "No", character->isHitWall() ? "Yes" : "No");
+        ImGui::Text("Speed: %.1f   Surface: %s   Contact: %s", character->getSpeed(),
+            motion.Grounded() ? SurfaceName(character->Support()) : "Air",
+            character->Contact() ? SurfaceName(character->Contact()) : "None");
+        ImGui::Checkbox("Show sword / torso / head hitboxes", &m_showHitboxes);
+        if (ImGui::Button("Reload player model")) character->ReloadModel();
+        ImGui::SameLine();
+        if (ImGui::Button("Reset position")) {
+            if (field* terrain = GetGameObject<field>()) {
+                character->Spawn(Vector3(0, terrain->GetHeight2(Vector3::Zero), 0));
+            }
+        }
         ImGui::PushTextWrapPos(370);
-        ImGui::TextColored(character->motionsLoaded() ? ImVec4(0.5f, 1, 0.65f, 1) : ImVec4(1, 0.6f, 0.3f, 1),
-            "%s", character->motionStatus().c_str());
+        ImGui::TextColored(character->Model().Loaded() ? ImVec4(0.5f, 1, 0.65f, 1) : ImVec4(1, 0.74f, 0.38f, 1),
+            "%s", character->Model().Status().c_str());
+        ImGui::TextWrapped("%s", character->motionStatus().c_str());
         ImGui::PopTextWrapPos();
     }
     ImGui::End();

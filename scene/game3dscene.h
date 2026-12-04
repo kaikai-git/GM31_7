@@ -15,7 +15,6 @@
  */
 class Game3DScene : public SceneBase {
 public:
-	constexpr static const uint32_t WALLNUM = 10;		// 壁の数	
 
 	/// @brief コピーコンストラクタは使用不可
 	Game3DScene(const Game3DScene&) = delete;
@@ -63,8 +62,6 @@ public:
 	// 直線と平面の交点のデバッグUI
 	void DebugLine();
 
-	// 壁のデバッグUI
-	void DebugWall();
 
 	// フィールドの起伏のデバッグUI
 	void DebugFieldUnduration();
@@ -78,7 +75,7 @@ private:
     float m_cameraAzimuth{ PI * 0.5f };
     float m_cameraElevation{ -PI * 65.0f / 180.0f };
 
-    bool m_showPlayerBounds{ false };
+    bool m_showHitboxes{ false };
 
 	// DirectWrite
 	std::unique_ptr<DirectWrite> m_directwrite;

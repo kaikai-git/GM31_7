@@ -7,6 +7,8 @@
 #include "../system/SphereDrawer.h"
 
 namespace {
+Microsoft::WRL::ComPtr<ID3D11DepthStencilState> hitboxDepthState;
+
 using Motion::Joint;
 struct Bone {
     int parent;
@@ -20,7 +22,7 @@ const std::array<Bone, Motion::JointCount> Bones = {{
     {0, {6, 0, 0}}, {13, {0, -14, 0}}, {14, {0, -14, 0}}
 }};
 
-void Segment(const Vector3& start, const Vector3& end, float radius,
+void DrawCapsuleBetween(const Vector3& start, const Vector3& end, float radius,
     const Color& color, const Matrix4x4& parent)
 {
     Vector3 up = end - start;
@@ -39,10 +41,7 @@ void Segment(const Vector3& start, const Vector3& end, float radius,
     local._41 = center.x; local._42 = center.y; local._43 = center.z;
     CapsuleDrawerDraw(radius, length, color, local * parent);
 }
-}
-
-void CapsuleHumanoid::Draw(const Motion::Pose& pose, int selectedJoint, bool showSkeleton, bool showSword,
-    const Matrix4x4& modelWorld) {
+std::array<Matrix4x4, Motion::JointCount> JointTransforms(const Motion::Pose& pose, const Matrix4x4& modelWorld) {
     std::array<Matrix4x4, Motion::JointCount> world;
     constexpr float ToRadians = PI / 180.0f;
     for (std::size_t i = 0; i < world.size(); ++i) {
@@ -56,6 +55,68 @@ void CapsuleHumanoid::Draw(const Motion::Pose& pose, int selectedJoint, bool sho
         if (Bones[i].parent >= 0) world[i] *= world[Bones[i].parent];
         else world[i] *= modelWorld;
     }
+    return world;
+}
+
+CharacterAttachments AttachToJoints(const std::array<Matrix4x4, Motion::JointCount>& world) {
+    return {Matrix4x4::CreateTranslation(0, 6, 0) * world[static_cast<std::size_t>(Joint::Spine)],
+        Matrix4x4::CreateTranslation(0, 2, 0) * world[static_cast<std::size_t>(Joint::Head)],
+        world[static_cast<std::size_t>(Joint::RightHand)]};
+}
+}
+
+CharacterHitboxes CharacterAttachments::Hitboxes() const {
+    return {{torso.Translation(), torsoRadius}, {head.Translation(), headRadius},
+        {Vector3::Transform(Vector3(0, -1, -8), sword),
+            Vector3::Transform(Vector3(0, -1, -40), sword), 2.8f}};
+}
+
+void CharacterAttachments::DrawSword() const {
+    DrawCapsuleBetween({0, -1, 0}, {0, -1, -6}, 1.8f, Color(0.22f, 0.14f, 0.08f, 1), sword);
+    BoxDrawerDraw(Matrix4x4::CreateScale(12, 2, 2)
+        * Matrix4x4::CreateTranslation(0, -1, -7) * sword, Color(0.85f, 0.61f, 0.16f, 1));
+    BoxDrawerDraw(Matrix4x4::CreateScale(2.5f, 1, 32)
+        * Matrix4x4::CreateTranslation(0, -1, -24) * sword, Color(0.82f, 0.90f, 1, 1));
+}
+
+void InitCharacterHitboxDrawer() {
+    D3D11_DEPTH_STENCIL_DESC depth{};
+    depth.DepthEnable = TRUE;
+    depth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+    depth.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+    Renderer::GetDevice()->CreateDepthStencilState(&depth, hitboxDepthState.ReleaseAndGetAddressOf());
+}
+
+void DrawCharacterHitboxes(const CharacterHitboxes& bounds, bool attacking) {
+    auto* context = Renderer::GetDeviceContext();
+    Microsoft::WRL::ComPtr<ID3D11DepthStencilState> previousDepth;
+    UINT stencilReference = 0;
+    context->OMGetDepthStencilState(previousDepth.GetAddressOf(), &stencilReference);
+    if (hitboxDepthState) context->OMSetDepthStencilState(hitboxDepthState.Get(), 0);
+
+    const auto& torso = bounds.torso;
+    const auto& head = bounds.head;
+    SphereDrawerDraw(Matrix4x4::CreateScale(torso.radius) * Matrix4x4::CreateTranslation(torso.center),
+        Color(0.24f, 0.85f, 1, 0.46f));
+    SphereDrawerDraw(Matrix4x4::CreateScale(head.radius) * Matrix4x4::CreateTranslation(head.center),
+        Color(0.32f, 1, 0.57f, 0.46f));
+    DrawCapsuleBetween(bounds.sword.startpoint, bounds.sword.endpoint, bounds.sword.radius,
+        attacking ? Color(1, 0.32f, 0.14f, 0.84f) : Color(1, 0.86f, 0.24f, 0.68f), Matrix4x4::Identity);
+
+    context->OMSetDepthStencilState(previousDepth.Get(), stencilReference);
+}
+
+CharacterAttachments CapsuleHumanoid::Attachments(const Motion::Pose& pose, const Matrix4x4& modelWorld) {
+    return AttachToJoints(JointTransforms(pose, modelWorld));
+}
+
+Vector3 CapsuleHumanoid::RestOffset(Motion::Joint joint) {
+    return Bones[static_cast<std::size_t>(joint)].offset;
+}
+
+void CapsuleHumanoid::Draw(const Motion::Pose& pose, int selectedJoint, bool showSkeleton, bool showSword,
+    const Matrix4x4& modelWorld) {
+    const auto world = JointTransforms(pose, modelWorld);
     const Color shirt(0.12f, 0.48f, 0.85f, 1);
     const Color trousers(0.13f, 0.19f, 0.30f, 1);
     const Color skin(1.0f, 0.76f, 0.55f, 1);
@@ -63,7 +124,7 @@ void CapsuleHumanoid::Draw(const Motion::Pose& pose, int selectedJoint, bool sho
     const auto part = [&](Joint joint, Vector3 start, Vector3 end, float radius, Color color) {
         const auto index = static_cast<std::size_t>(joint);
         if (selectedJoint == static_cast<int>(index)) color = Color(1.0f, 0.65f, 0.12f, 1);
-        Segment(start, end, radius, color, world[index]);
+        DrawCapsuleBetween(start, end, radius, color, world[index]);
     };
     part(Joint::Hips, {-6, 0, 0}, {6, 0, 0}, 7, trousers);
     part(Joint::Spine, {0, 0, 0}, {0, 12, 0}, 10, shirt);
@@ -87,16 +148,9 @@ void CapsuleHumanoid::Draw(const Motion::Pose& pose, int selectedJoint, bool sho
         SphereDrawerDraw(Matrix4x4::CreateScale(1.2f)
             * Matrix4x4::CreateTranslation(side * 2.8f, 3, -7.4f) * head, Color(0.04f, 0.05f, 0.07f, 1));
     }
-    Segment({0, -1, -7}, {0, -1, -9}, 1.5f, skin, head);
+    DrawCapsuleBetween({0, -1, -7}, {0, -1, -9}, 1.5f, skin, head);
 
-    if (showSword) {
-        const auto& hand = world[static_cast<std::size_t>(Joint::RightHand)];
-        Segment({0, -1, 0}, {0, -1, -6}, 1.8f, Color(0.22f, 0.14f, 0.08f, 1), hand);
-        BoxDrawerDraw(Matrix4x4::CreateScale(12, 2, 2)
-            * Matrix4x4::CreateTranslation(0, -1, -7) * hand, Color(0.85f, 0.61f, 0.16f, 1));
-        BoxDrawerDraw(Matrix4x4::CreateScale(2.5f, 1, 32)
-            * Matrix4x4::CreateTranslation(0, -1, -24) * hand, Color(0.82f, 0.90f, 1, 1));
-    }
+    if (showSword) AttachToJoints(world).DrawSword();
     if (showSkeleton) {
         Renderer::SetDepthEnable(false);
         for (std::size_t i = 0; i < world.size(); ++i) {
@@ -104,7 +158,7 @@ void CapsuleHumanoid::Draw(const Motion::Pose& pose, int selectedJoint, bool sho
             SphereDrawerDraw(Matrix4x4::CreateScale(1.8f)
                 * Matrix4x4::CreateTranslation(world[i].Translation()), color);
             if (Bones[i].parent >= 0) {
-                Segment(world[i].Translation(), world[Bones[i].parent].Translation(), 0.4f, color, Matrix4x4::Identity);
+                DrawCapsuleBetween(world[i].Translation(), world[Bones[i].parent].Translation(), 0.4f, color, Matrix4x4::Identity);
             }
         }
         Renderer::SetDepthEnable(true);

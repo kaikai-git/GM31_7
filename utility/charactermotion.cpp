@@ -40,10 +40,14 @@ void CharacterMotion::Reset(float groundHeight) {
     m_pose = {};
 }
 
-void CharacterMotion::Update(float seconds, float groundHeight, float horizontalSpeed, const CharacterCommands& commands) {
+void CharacterMotion::Update(float seconds, float groundHeight, float horizontalSpeed,
+    const CharacterCommands& commands, bool followGround) {
     if (!std::isfinite(seconds) || seconds <= 0 || !std::isfinite(groundHeight) || !std::isfinite(horizontalSpeed)) return;
     seconds = std::min(seconds, 0.1f);
-    if (m_grounded) m_height = groundHeight;
+    if (m_grounded) {
+        if (followGround || groundHeight >= m_height) m_height = groundHeight;
+        else m_grounded = false;
+    }
     if (commands.jump && m_grounded && !m_jumpActive) {
         m_jumpActive = true;
         m_launched = false;
@@ -111,6 +115,12 @@ void CharacterMotion::BuildPose() {
 }
 
 const char* CharacterMotion::LocomotionName() const {
+    if (!m_grounded && !m_jumpActive) return "Fall";
     return m_jumpActive ? "Jump" : (m_walkWeight > 0.05f ? "Walk" : "Idle");
+}
+
+float CharacterMotion::AttackPhase() const {
+    if (m_attack == Attack::None) return 0;
+    return m_attackTime / m_clips[m_attack == Attack::Horizontal ? 2 : 3].duration;
 }
 }

@@ -24,7 +24,7 @@ PS_IN main(in VSONESKIN_IN In)
 	
     float4 worldNormal, normal;
     normal = float4(In.Normal.xyz, 0.0);
-    worldNormal = mul(normal, World);
+    worldNormal = mul(mul(normal, comb), World);
     worldNormal = normalize(worldNormal);
 
     float light = -(dot(Light.Direction.xyz, worldNormal.xyz))* 0.5 + 0.5;

@@ -49,6 +49,22 @@ int main(int argc, char** argv) {
         character.Update(0.016f, 25, 0, {});
         Check(character.Grounded() && character.Height() == 25, "Terrain following is incorrect.");
 
+        character.Reset(38);
+        character.Update(0.016f, 10, 0, {}, false);
+        Check(!character.Grounded() && character.Height() < 38 && character.Height() > 37,
+            "Walking off a platform did not start a gradual fall.");
+        Advance(character, 32, 0.016f);
+        Check(character.Grounded() && character.Height() == 10, "Falling off a platform did not land.");
+
+        character.Reset(10);
+        character.Update(0.05f, 10, 0, {true, false, false});
+        Advance(character, 9, 0.05f);
+        Check(character.Height() > 38, "Jump did not clear the platform.");
+        Advance(character, 20, 0.05f, 38);
+        Check(character.Grounded() && character.Height() == 38, "Jump did not land on the platform.");
+        character.Update(0.05f, 38, 0, {true, false, false}, false);
+        Check(character.Jumping(), "Cannot jump from a platform.");
+
         const float at30 = JumpAtRate(30);
         const float at60 = JumpAtRate(60);
         const float at120 = JumpAtRate(120);

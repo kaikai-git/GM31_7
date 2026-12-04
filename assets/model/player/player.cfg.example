@@ -1,0 +1,22 @@
+# Animation names and bone names are case-sensitive.
+# Copy to player.cfg if your model uses different names or needs alignment.
+motion_source embedded
+walk "Walk"
+jump "Jump"
+horizontal_slash "Slash"
+vertical_slash "Slash"
+torso "Spine"
+head "Head"
+hand "RightHand"
+
+# Model yaw in degrees. The default forward direction in game space is -Z.
+yaw 0
+# X, Y, Z offsets in game units, measured in the model's standing orientation.
+torso_offset 0 0 0
+head_offset 0 0 0
+sword_offset 0 0 0
+# Sphere radii in game units.
+torso_radius 16
+head_radius 9
+# Pitch, yaw, roll in degrees.
+sword_rotation 0 0 0

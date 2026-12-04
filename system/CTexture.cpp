@@ -140,6 +140,7 @@ bool CTexture::LoadFromFemory(const unsigned char* Data,int len) {
 		&m_height, 
 		&m_bpp, 
 		STBI_rgb_alpha);
+	if (!pixels) return false;
 
 	// テクスチャ2Dリソース生成
 	ComPtr<ID3D11Texture2D> pTexture;
@@ -165,20 +166,16 @@ bool CTexture::LoadFromFemory(const unsigned char* Data,int len) {
 	ID3D11Device* device = Renderer::GetDevice();
 
 	HRESULT hr = device->CreateTexture2D(&desc, &subResource, pTexture.GetAddressOf());
+	stbi_image_free(pixels);
 	if (FAILED(hr)) {
-		stbi_image_free(pixels);
 		return false;
 	}
 
 	// SRV生成
 	hr = device->CreateShaderResourceView(pTexture.Get(), nullptr, m_srv.GetAddressOf());
 	if (FAILED(hr)) {
-		stbi_image_free(pixels);
 		return false;
 	}
-
-	// ピクセルイメージ解放
-	stbi_image_free(pixels);
 
 	return true;
 }

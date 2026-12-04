@@ -240,6 +240,12 @@
     <ClInclude Include="gameobject\player.h">
       <Filter>ソース ファイル\gameobject</Filter>
     </ClInclude>
+    <ClInclude Include="gameobject\fieldobstacle.h">
+      <Filter>ソース ファイル\gameobject</Filter>
+    </ClInclude>
+    <ClInclude Include="gameobject\playermodel.h">
+      <Filter>ソース ファイル\gameobject</Filter>
+    </ClInclude>
     <ClInclude Include="utility\stopwatch.h">
       <Filter>ソース ファイル\utility</Filter>
     </ClInclude>
@@ -405,6 +411,12 @@
       <Filter>ソース ファイル\utility</Filter>
     </ClCompile>
     <ClCompile Include="gameobject\player.cpp">
+      <Filter>ソース ファイル\gameobject</Filter>
+    </ClCompile>
+    <ClCompile Include="gameobject\fieldobstacle.cpp">
+      <Filter>ソース ファイル\gameobject</Filter>
+    </ClCompile>
+    <ClCompile Include="gameobject\playermodel.cpp">
       <Filter>ソース ファイル\gameobject</Filter>
     </ClCompile>
     <ClCompile Include="gameobject\field.cpp">

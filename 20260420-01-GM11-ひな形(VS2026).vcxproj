@@ -141,6 +141,8 @@
     <ClInclude Include="gameobject\field.h" />
     <ClInclude Include="gameobject\gameobject.h" />
     <ClInclude Include="gameobject\player.h" />
+    <ClInclude Include="gameobject\fieldobstacle.h" />
+    <ClInclude Include="gameobject\playermodel.h" />
     <ClInclude Include="gameobject\wall.h" />
     <ClInclude Include="Inputmanager.h" />
     <ClInclude Include="main.h" />
@@ -222,6 +224,8 @@
     <ClCompile Include="gameobject\capsulehumanoid.cpp" />
     <ClCompile Include="gameobject\field.cpp" />
     <ClCompile Include="gameobject\player.cpp" />
+    <ClCompile Include="gameobject\fieldobstacle.cpp" />
+    <ClCompile Include="gameobject\playermodel.cpp" />
     <ClCompile Include="gameobject\wall.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="scene\game3dscene.cpp" />
